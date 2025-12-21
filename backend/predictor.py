@@ -1,41 +1,43 @@
 import numpy as np
 import pickle
+import json
 import time
+import os
 from tensorflow.keras.models import load_model
+
 
 class CropPredictor:
     def __init__(self):
-        # Load trained artifacts (same as training)
-        self.model = load_model("lstm_model/best_lstm_model.h5", compile=False)
-        self.scaler = pickle.load(open("lstm_model/scaler.pkl", "rb"))
-        self.le = pickle.load(open("lstm_model/label_encoder.pkl", "rb"))
+        BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        MODEL_DIR = os.path.join(BASE_DIR, "lstm_model")
 
-    def predict(self, N, P, K, temperature, humidity, ph, rainfall, top_k=3):
+        # ✅ LOAD SAVEDMODEL FOLDER
+        self.model = load_model(MODEL_DIR, compile=False)
+
+        self.scaler = pickle.load(open(os.path.join(MODEL_DIR, "scaler.pkl"), "rb"))
+        self.encoder = pickle.load(open(os.path.join(MODEL_DIR, "label_encoder.pkl"), "rb"))
+        self.feature_cols = json.load(open(os.path.join(MODEL_DIR, "feature_columns.json")))
+        self.metrics = json.load(open(os.path.join(MODEL_DIR, "metrics.json")))
+
+        self.accuracy = round(self.metrics["test_accuracy"] * 100, 2)
+
+    def predict(self, data, top_k=3):
         start = time.time()
 
-        # 1️⃣ Create input array (SAME ORDER)
-        input_data = np.array([[N, P, K, temperature, humidity, ph, rainfall]])
+        X = np.array([[data[col] for col in self.feature_cols]])
+        X = self.scaler.transform(X)
+        X = X.reshape(1, 1, X.shape[1])
 
-        # 2️⃣ Scale
-        input_scaled = self.scaler.transform(input_data)
-
-        # 3️⃣ Reshape for LSTM
-        input_reshaped = input_scaled.reshape(1, 1, input_scaled.shape[1])
-
-        # 4️⃣ Predict
-        prediction = self.model.predict(input_reshaped, verbose=0)[0]
-
-        # 5️⃣ Top-K crops
-        top_indices = np.argsort(prediction)[-top_k:][::-1]
-        top_probs = prediction[top_indices]
+        probs = self.model.predict(X, verbose=0)[0]
+        top_idx = probs.argsort()[-top_k:][::-1]
+        crops = self.encoder.inverse_transform(top_idx)
 
         results = []
-        for idx, prob in zip(top_indices, top_probs):
-            crop = self.le.inverse_transform([idx])[0]
+        for i, idx in enumerate(top_idx):
             results.append({
-                "crop": crop,
-                "confidence": round(float(prob * 100), 2)
+                "rank": i + 1,
+                "crop": crops[i],
+                "confidence": round(float(probs[idx] * 100), 2)
             })
 
         return results, (time.time() - start) * 1000
-

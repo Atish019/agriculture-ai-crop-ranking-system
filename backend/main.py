@@ -1,10 +1,12 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from backend.predictor import CropPredictor
 
 app = FastAPI(title="Crop Recommendation API")
 
-predictor = CropPredictor()
+# 🔴 CLEAR NAME – NO CONFLICT
+model_predictor = CropPredictor()
+
 
 class CropInput(BaseModel):
     N: float
@@ -15,20 +17,23 @@ class CropInput(BaseModel):
     ph: float
     rainfall: float
 
+
 @app.get("/health")
 def health():
-    return {"status": "running"}
+    return {
+        "status": "running",
+        "accuracy": model_predictor.accuracy
+    }
+
 
 @app.post("/predict")
-def predict(data: CropInput):
-    results, time_ms = predictor.predict(
-        data.N, data.P, data.K,
-        data.temperature, data.humidity,
-        data.ph, data.rainfall
-    )
-
-    return {
-        "success": True,
-        "top_predictions": results,
-        "processing_time_ms": round(time_ms, 2)
-    }
+def predict_api(data: CropInput):
+    try:
+        results, time_ms = model_predictor.predict(data.model_dump())
+        return {
+            "success": True,
+            "predictions": results,
+            "processing_time_ms": round(time_ms, 2)
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
